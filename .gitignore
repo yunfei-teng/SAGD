@@ -1,0 +1,9 @@
+# ignore folders
+__pycache__
+__old_versions__
+dataset
+
+# ignore files
+*.pt
+*.md~
+*.sh~
