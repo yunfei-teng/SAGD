@@ -121,7 +121,7 @@ class WorkerBase(Trainee):
         newton_point_step      = time_newton_point - last_newton_point_layer
         newton_point_delta     = time_newton_point_grad - last_newton_point_layer_grad
         newton_point_step_norm = newton_point_step.norm() + 1e-16
-        
+
         time_hessian     = (newton_point_step * newton_point_delta).sum().clamp(min=0.0)
         time_hessian    += self.args.time_mu * newton_point_step_norm.square() + self.args.time_la
         time_gradient    = (time_newton_point_grad * newton_point_step).sum()

@@ -22,7 +22,13 @@ class Trainee:
         for params in self.model.parameters():
             params.grad = torch.zeros_like(params.data)
         self.criterion = torch.nn.CrossEntropyLoss(reduction='sum')
-        self.local_optimizer = optim.SGD(self.model.parameters(), lr = self.cur_lr, weight_decay = args.wd, momentum = args.mom, nesterov = args.mom > 0 )
+        self.local_optimizer = optim.SGD(
+            self.model.parameters(),
+            lr=self.cur_lr,
+            weight_decay=args.wd,
+            momentum=args.mom,
+            nesterov=args.mom > 0
+        )
         
         self.delta_meter      = AverageMeter(running_size=args.avg_size)
         self.delta_loss_meter = AverageMeter(running_size=args.avg_size)

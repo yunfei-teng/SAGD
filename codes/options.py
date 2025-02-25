@@ -142,7 +142,6 @@ class Options():
             raise ValueError("wrong dataset name!")
         args.train_batch_size = min(args.train_batch_size, args.batch_size)
 
-        assert args.dist_optimizer in ['EASGD', 'EASGD+', 'LSGD', 'LSGD+', 'BBV', 'BBV+', 'BBV++', 'DataParallel'], 'No such distributed optimizer supported'
         if not args.dist_optimizer == 'LSGD':
             args.no_prox = True
         if args.dist_optimizer == 'DataParallel':
