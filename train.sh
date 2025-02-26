@@ -5,10 +5,10 @@ pkill -9 python
 num_groups=1
 if [[ $num_groups -eq 1 ]]; then
   cur_group=0
-  ip_addr='172.24.209.137'
+  ip_addr='192.168.8.156'
 else
   cur_group=$1
-  ip_addr='172.24.209.137'
+  ip_addr='192.168.8.156'
 fi
 DATE=$(date +%Y-%m-%d)
 
@@ -17,33 +17,34 @@ datadir='./dataset'
 for g_comm in 16; do
   for seed in 1 2 3 4 5 6 7; do
     for batch_size in 128 256; do
+    # for batch_size in 128 256; do
       l_comm=$(expr $g_comm)
       avg_size=$l_comm
 
       # Set hyperparameters based on seed
       if [[ $seed -eq 1 ]]; then
-        lr=0.02; m=0.9; minutes=4.5; dataset='cifar'; model='cnn7'
+        lr=0.02; m=0.9; minutes=2.5; dataset='cifar'; model='cnn7'
       elif [[ $seed -eq 2 ]]; then
-        lr=0.2; m=0.9; minutes=4.5; dataset='cifar'; model='resnet20'
+        lr=0.2; m=0.9; minutes=3.5; dataset='cifar'; model='resnet20'
       elif [[ $seed -eq 3 ]]; then
-        lr=0.2; m=0.9; minutes=18.5; dataset='cifar'; model='wrn28x10'
+        lr=0.2; m=0.9; minutes=12.5; dataset='cifar'; model='wrn28x10'
         # lr=0.2; m=0.9; minutes=55.5; dataset='cifar'; model='wrn28x10'
       elif [[ $seed -eq 4 ]]; then
-        lr=0.2; m=0.9; minutes=6.5; dataset='cifar100'; model='resnet34'
+        lr=0.2; m=0.9; minutes=4.5; dataset='cifar100'; model='resnet34'
       elif [[ $seed -eq 5 ]]; then
-        lr=0.2; m=0.9; minutes=6.5; dataset='cifar100'; model='vgg16'
+        lr=0.2; m=0.9; minutes=4.5; dataset='cifar100'; model='vgg16'
         # lr=0.2; m=0.9; minutes=25.5; dataset='cifar100'; model='vgg16'
       elif [[ $seed -eq 6 ]]; then
-        lr=0.2; m=0.9; minutes=15.5; dataset='cifar100'; model='wrn28x10'
+        lr=0.2; m=0.9; minutes=11.5; dataset='cifar100'; model='wrn28x10'
         # lr=0.2; m=0.9; minutes=55.5; dataset='cifar100'; model='wrn28x10'
       elif [[ $seed -eq 7 ]]; then
-        lr=0.2; m=0.9; minutes=29.5; dataset='cifar100'; model='wrn40x10'
+        lr=0.2; m=0.9; minutes=20.5; dataset='cifar100'; model='wrn40x10'
       fi
 
       # -- SAGD --
       for dist_op in 'SAGD'; do
-        for sp in 0.0; do
-          c2=0.1; p2=0.1; mu=0.1; la=0.1; division='model'
+        for c2 in 0.1 0.5; do
+          sp=0.0; p2=0.1; mu=0.1; la=0.1; division='model'
           check_dir="one_results/$dataset-$model-w$num_groups-$cur_group-$DATE"
           space_mu=$mu; time_mu=$mu; space_la=$la; time_la=$la
           exp_name="$dist_op-$division-lr-$lr-comm-$g_comm-c2-$c2-p2-$p2-mu-$mu-la-$la-sp-$sp-m-$m-b-$batch_size-V12"
