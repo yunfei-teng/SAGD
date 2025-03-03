@@ -30,7 +30,7 @@ class WorkerOptimizer(WorkerBase):
         if 'SAGD' in self.args.dist_optimizer:
             p2 = self.args.p2 / self.args.g_comm
             unravel_model_params(self.model, self.dist_params_tensor, is_grad=False, operation='mix', model_weight=1-p2)
-        
+
         elif 'BBV' in self.args.dist_optimizer:
             p2 = self.args.p2 / self.args.g_comm
             unravel_model_params(self.model, self.dist_params_tensor, is_grad=False, operation='mix', model_weight=1-p2)
@@ -222,8 +222,15 @@ class WorkerDistOptim(WorkerOptimizer):
         uncorrected_step_norm  = (self.newton_point - self.last_newton_point).norm() + 1e-16
 
         # update newton
-        for i in range(len(self.division_indices)-1):
-            self.time_quasi_newton(i, self.division_indices[i], self.division_indices[i+1], None, None, None, None)
+        if '++' in self.args.dist_optimizer:
+            for i in range(len(self.division_indices)-1):
+                self.time_quasi_newton(i, self.division_indices[i], self.division_indices[i+1], None, None, None, None)
+        elif '+' in self.args.dist_optimizer:
+            for i in range(len(self.division_indices)-1):
+                self.line_search_acceleration(i, self.division_indices[i], self.division_indices[i+1], None, None, None, None)
+        else:
+            for i in range(len(self.division_indices)-1):
+                self.nesterov_acceleration(i, self.division_indices[i], self.division_indices[i+1], None, None, None, None)
         corrected_step_norm  = (self.newton_point - self.last_newton_point).norm()
         self.time_prop = (corrected_step_norm / uncorrected_step_norm).item()
         self.last_newton_point = _last_newton_point

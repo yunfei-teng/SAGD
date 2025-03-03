@@ -14,10 +14,9 @@ DATE=$(date +%Y-%m-%d)
 
 # === One Results ===
 datadir='./dataset'
-for g_comm in 16; do
+for g_comm in 4 16 64; do
   for seed in 1 2 3 4 5 6 7; do
-    for batch_size in 128 256; do
-    # for batch_size in 128 256; do
+    for batch_size in 128; do
       l_comm=$(expr $g_comm)
       avg_size=$l_comm
 
@@ -32,8 +31,8 @@ for g_comm in 16; do
       elif [[ $seed -eq 4 ]]; then
         lr=0.2; m=0.9; minutes=4.5; dataset='cifar100'; model='resnet34'
       elif [[ $seed -eq 5 ]]; then
-        lr=0.2; m=0.9; minutes=4.5; dataset='cifar100'; model='vgg16'
-        # lr=0.2; m=0.9; minutes=25.5; dataset='cifar100'; model='vgg16'
+        lr=0.2; m=0.9; minutes=3.5; dataset='cifar'; model='vgg16'
+        # lr=0.2; m=0.9; minutes=4.5; dataset='cifar100'; model='vgg16'
       elif [[ $seed -eq 6 ]]; then
         lr=0.2; m=0.9; minutes=11.5; dataset='cifar100'; model='wrn28x10'
         # lr=0.2; m=0.9; minutes=55.5; dataset='cifar100'; model='wrn28x10'
@@ -42,9 +41,9 @@ for g_comm in 16; do
       fi
 
       # -- SAGD --
-      for dist_op in 'SAGD'; do
-        for c2 in 0.1 0.5; do
-          sp=0.0; p2=0.1; mu=0.1; la=0.1; division='model'
+      for dist_op in 'SAGD' 'SAGD+'; do
+        for mu in 0.1 0.2 0.3 0.4; do
+          sp=0.0; c2=0.1; p2=0.1; la=0.99; division='model'
           check_dir="one_results/$dataset-$model-w$num_groups-$cur_group-$DATE"
           space_mu=$mu; time_mu=$mu; space_la=$la; time_la=$la
           exp_name="$dist_op-$division-lr-$lr-comm-$g_comm-c2-$c2-p2-$p2-mu-$mu-la-$la-sp-$sp-m-$m-b-$batch_size-V12"
@@ -62,7 +61,7 @@ for g_comm in 16; do
       done
 
       # -- BBV/BBV+/BBV++ --
-      # for dist_op in 'BBV+'; do
+      # for dist_op in 'BBV' 'BBV+' 'BBV++'; do
       #   for sp in 0.0; do
       #     for c2 in 0.9; do
       #       check_dir="one_results/$dataset-$model-w$num_groups-$cur_group-$DATE"
