@@ -144,8 +144,116 @@ class WorkerBase(Trainee):
         self.newton_point[head:tail].copy_(updated_newton_point)
         self.newton_point_grad[head:tail].copy_(updated_newton_point_grad)
 
-    def line_search_acceleration(self, i, head, tail, center_variable_param, center_variable_grad, all_worker_params, all_worker_grads):
-        # (b) time-wise quasi newton
+    def bfgs_acceleration(self, i, head, tail, center_variable_param, center_variable_grad, all_worker_params, all_worker_grads):
+        if self.last_newton_point is None:
+            return
+
+        current_x   = self.newton_point[head:tail]
+        current_g   = self.newton_point_grad[head:tail]
+        previous_x  = self.last_newton_point[head:tail]
+        previous_g  = self.last_newton_point_grad[head:tail]
+
+        predicted_x = self.m_betas[i] * current_x + (1 - self.m_betas[i]) * previous_x
+        predicted_g = self.m_betas[i] * current_g + (1 - self.m_betas[i]) * previous_g
+
+        predicted_s, predicted_y = predicted_x - previous_x, predicted_g - previous_g
+        norm_predicted_s, norm_predicted_y = predicted_s.norm() + 1e-8, predicted_y.norm() + 1e-8
+
+        inverse_hessian = (predicted_s * predicted_y).sum() / (norm_predicted_y ** 2 + 1e-4)
+        inverse_hessian = inverse_hessian.clamp(min=0.0).item()
+        time_gradient   = (predicted_g * (predicted_s / norm_predicted_s)).sum().item()
+        momentum_lr     = self.args.time_mu * inverse_hessian * time_gradient
+        layer_update    = -momentum_lr * (predicted_s / norm_predicted_s)
+
+        beta_scale = (predicted_x - previous_x + layer_update).norm() / norm_predicted_s
+        self.m_betas[i] = (self.m_betas[i] * beta_scale).clamp(min=1.0, max=1.99).item()
+        # self.m_betas[i] = 0.5
+
+        corrected_x = self.m_betas[i] * current_x + (1 - self.m_betas[i]) * previous_x
+        corrected_g = self.m_betas[i] * current_g + (1 - self.m_betas[i]) * previous_g
+
+        self.newton_point[head:tail].copy_(corrected_x)
+        self.newton_point_grad[head:tail].copy_(corrected_g)
+
+    def nesterov_acceleration(self, i, head, tail, center_variable_param, center_variable_grad, all_worker_params, all_worker_grads):
+        if self.last_newton_point is None:
+            return  # Skip if there's no previously stored Newton point
+
+        self.m_betas[i]              = self.args.time_mu
+        newton_point_layer           = self.newton_point[head:tail]
+        newton_point_layer_grad      = self.newton_point_grad[head:tail]
+        last_newton_point_layer      = self.last_newton_point[head:tail]
+        last_newton_point_layer_grad = self.last_newton_point_grad[head:tail]
+
+        newton_point_step  = newton_point_layer - last_newton_point_layer
+        newton_point_delta = newton_point_layer_grad - last_newton_point_layer_grad
+
+        updated_newton_point      = last_newton_point_layer + (1 + self.m_betas[i]) * newton_point_step
+        updated_newton_point_grad = last_newton_point_layer_grad + (1 + self.m_betas[i]) * newton_point_delta
+        self.newton_point[head:tail].copy_(updated_newton_point)
+        self.newton_point_grad[head:tail].copy_(updated_newton_point_grad)
+
+    def auto_momentum(self, i, head, tail, center_variable_param, center_variable_grad, all_worker_params, all_worker_grads):
+        if self.last_pred_point_grad is None:
+            return
+        
+        def update_beta_scale(damping_mu, predicted_x, previous_x, predicted_g, previous_g, is_reverse = False):
+            predicted_s, predicted_y = predicted_x - previous_x, predicted_g - previous_g
+            norm_predicted_s, norm_predicted_y = predicted_s.norm() + 1e-4, predicted_y.norm() + 1e-4
+            inverse_hessian = (predicted_s * predicted_y).sum() / (norm_predicted_y ** 2 + 1e-4)
+            inverse_hessian = inverse_hessian.clamp(min=0.0).item()
+            time_gradient   = (predicted_g * (predicted_s / norm_predicted_s)).sum().item()
+            momentum_lr     =   damping_mu * inverse_hessian * time_gradient
+            diff_update     = -momentum_lr * (predicted_s / norm_predicted_s)
+            if not is_reverse:
+                beta_scale = (predicted_s + diff_update).norm() / norm_predicted_s
+            else:
+                beta_scale = (predicted_s - 0.1 * diff_update).norm() / norm_predicted_s
+            return beta_scale
+
+        # === (A) update learning rate ===
+        # g_prime = torch.sum( self.newton_point_grad * (self.newton_point_grad - self.last_pred_point_grad) )
+        # beta_scale = 1 + 0.1 * self.args.time_mu * g_prime / (self.last_pred_point_grad.norm().square() + 1e-8)
+        # self.m_betas[i] *= beta_scale.item()
+
+        # g_prime    = torch.sum( self.newton_point_grad * self.last_pred_point_grad )
+        # h_prime    = torch.sum( self.last_pred_point_grad * (self.last_pred_point_grad - self.newton_point_grad) )
+        # beta_scale = 1.0 / (1.0 + max(h_prime.item(), 0.0)) * g_prime
+        # self.m_betas[i] = self.m_betas[i] * (1 + self.args.time_mu * beta_scale).item()
+
+        previous_x  = self.last_pred_point[head:tail]
+        previous_g  = self.last_pred_point_grad[head:tail]
+        predicted_x = self.newton_point[head:tail]
+        predicted_g = self.newton_point_grad[head:tail]
+        beta_scale1 = update_beta_scale(self.args.time_mu, predicted_x, previous_x, predicted_g, previous_g, True)
+        self.m_betas[i] = self.m_betas[i] * beta_scale1
+
+        # === (B) update momentum ===
+        current_x   = self.newton_point[head:tail]
+        current_g   = self.newton_point_grad[head:tail]
+        previous_x  = self.last_newton_point[head:tail]
+        previous_g  = self.last_newton_point_grad[head:tail]
+        predicted_x = self.m_betas[i] * current_x + (1 - self.m_betas[i]) * previous_x
+        predicted_g = self.m_betas[i] * current_g + (1 - self.m_betas[i]) * previous_g
+        beta_scale2 = update_beta_scale(self.args.time_mu, predicted_x, previous_x, predicted_g, previous_g, False)
+        self.m_betas[i] = self.m_betas[i] * beta_scale2
+        # print(beta_scale1, beta_scale2, beta_scale1 * beta_scale2, 'MOM')
+
+        # === (A) + (B) cleaning updates ===
+        self.m_betas[i] = self.m_betas[i].clamp(min=0.1, max=1.0).item()
+        if self.args.time_mu == 0:
+            self.m_betas[i] = 1.9
+        corrected_x = self.m_betas[i] * current_x + (1 - self.m_betas[i]) * previous_x
+        corrected_g = self.m_betas[i] * current_g + (1 - self.m_betas[i]) * previous_g
+        self.newton_point[head:tail].copy_(corrected_x)
+        self.newton_point_grad[head:tail].copy_(corrected_g)
+
+        # corrected_x = self.m_betas[i] * current_x + (1 - self.m_betas[i]) * previous_x
+        # corrected_g = current_g.clone()
+        # self.newton_point[head:tail].copy_(corrected_x)
+        # self.newton_point_grad[head:tail].copy_(corrected_g)
+
+    def wolfe_acceleration(self, i, head, tail, center_variable_param, center_variable_grad, all_worker_params, all_worker_grads):
         if self.last_newton_point is None:
             return
         newton_point_layer           = self.newton_point[head:tail]
@@ -174,23 +282,5 @@ class WorkerBase(Trainee):
         updated_newton_point = last_newton_point_layer + self.m_betas[i] * newton_point_step
         updated_newton_point_grad = last_newton_point_layer_grad + self.m_betas[i] * newton_point_delta
 
-        self.newton_point[head:tail].copy_(updated_newton_point)
-        self.newton_point_grad[head:tail].copy_(updated_newton_point_grad)
-
-    def nesterov_acceleration(self, i, head, tail, center_variable_param, center_variable_grad, all_worker_params, all_worker_grads):
-        if self.last_newton_point is None:
-            return  # Skip if there's no previously stored Newton point
-        
-        self.m_betas[i]              = self.args.time_mu
-        newton_point_layer           = self.newton_point[head:tail]
-        newton_point_layer_grad      = self.newton_point_grad[head:tail]
-        last_newton_point_layer      = self.last_newton_point[head:tail]
-        last_newton_point_layer_grad = self.last_newton_point_grad[head:tail]
-
-        newton_point_step  = newton_point_layer - last_newton_point_layer
-        newton_point_delta = newton_point_layer_grad - last_newton_point_layer_grad
-
-        updated_newton_point      = last_newton_point_layer + (1 + self.m_betas[i]) * newton_point_step
-        updated_newton_point_grad = last_newton_point_layer_grad + (1 + self.m_betas[i]) * newton_point_delta
         self.newton_point[head:tail].copy_(updated_newton_point)
         self.newton_point_grad[head:tail].copy_(updated_newton_point_grad)

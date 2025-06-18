@@ -34,7 +34,10 @@ class WorkerComm(WorkerBase):
         # local training
         self.local_counter += 1
         copy_model_params(self.head_params, self.model)
-        batch_loss, batch_error = self.local_batch_train(data, target)
+        if False:
+            batch_loss, batch_error = self.local_batch_train(data, target)
+        else:
+            batch_loss, batch_error = self.local_sam_train(data, target)
         self.avg_loss_meter.update(batch_loss)
         self.avg_err_meter.update(100. * batch_error)
 
