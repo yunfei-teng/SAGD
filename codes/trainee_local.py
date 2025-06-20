@@ -36,7 +36,7 @@ class Trainee:
         self.avg_err_meter    = AverageMeter(running_size=args.avg_size)
         self.local_delta_loss, self.local_train_loss, self.local_train_error = float('inf'), float('inf'), float('inf')
 
-    def local_batch_train(self, data, target):
+    def local_sgd_train(self, data, target):
         ''' train with mini-batches of training data points '''
         self.local_optimizer.zero_grad()
         m_index = batch_loss = batch_error = 0

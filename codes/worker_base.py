@@ -176,10 +176,24 @@ class WorkerBase(Trainee):
         self.newton_point_grad[head:tail].copy_(corrected_g)
 
     def nesterov_acceleration(self, i, head, tail, center_variable_param, center_variable_grad, all_worker_params, all_worker_grads):
+        if self.last_pred_point_grad is None:
+            return
+
+        self.m_betas[i] = 1.9
+        current_x   = self.newton_point[head:tail]
+        current_g   = self.newton_point_grad[head:tail]
+        previous_x  = self.last_newton_point[head:tail]
+        previous_g  = self.last_newton_point_grad[head:tail]
+        corrected_x = self.m_betas[i] * current_x + (1 - self.m_betas[i]) * previous_x
+        corrected_g = self.m_betas[i] * current_g + (1 - self.m_betas[i]) * previous_g
+
+        self.newton_point[head:tail].copy_(corrected_x)
+        self.newton_point_grad[head:tail].copy_(corrected_g)
+
+    def origin_nesterov_acceleration(self, i, head, tail, center_variable_param, center_variable_grad, all_worker_params, all_worker_grads):
         if self.last_newton_point is None:
             return  # Skip if there's no previously stored Newton point
-
-        self.m_betas[i]              = self.args.time_mu
+        self.m_betas[i]              = 0.9 # self.args.time_mu
         newton_point_layer           = self.newton_point[head:tail]
         newton_point_layer_grad      = self.newton_point_grad[head:tail]
         last_newton_point_layer      = self.last_newton_point[head:tail]

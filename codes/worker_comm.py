@@ -34,8 +34,8 @@ class WorkerComm(WorkerBase):
         # local training
         self.local_counter += 1
         copy_model_params(self.head_params, self.model)
-        if False:
-            batch_loss, batch_error = self.local_batch_train(data, target)
+        if not 'SAM' in self.args.dist_optimizer:
+            batch_loss, batch_error = self.local_sgd_train(data, target)
         else:
             batch_loss, batch_error = self.local_sam_train(data, target)
         self.avg_loss_meter.update(batch_loss)
@@ -90,6 +90,8 @@ class WorkerComm(WorkerBase):
             _text += "(%.3f,%.3f,%.3f,%.3f),"%(self.space_prop, self.time_prop, sum(self.m_alphas)/len(self.m_alphas), sum(self.m_betas)/len(self.m_betas) )
         elif 'SAGD' in self.args.dist_optimizer:
             _text += "(%.3f,%.3f,%.3f,%.3f),"%(self.space_prop, self.time_prop, sum(self.m_alphas)/len(self.m_alphas), sum(self.m_betas)/len(self.m_betas) )
+        elif 'ESAM' in self.args.dist_optimizer:
+            _text += "(%.3f,%.3f,%.3f,%.3f),"%(self.space_prop, self.time_prop, sum(self.m_alphas)/len(self.m_alphas), sum(self.m_betas)/len(self.m_betas) )
         message_file.write(_text)
         message_file.close()
         self.save_checkpoint(comm_iters)
@@ -116,6 +118,8 @@ class WorkerComm(WorkerBase):
         if 'BBV' in self.args.dist_optimizer:
             csv_fields += "space,time,alpha,beta"
         elif 'SAGD' in self.args.dist_optimizer:
+            csv_fields += "space,time,alpha,beta"
+        elif 'ESAM' in self.args.dist_optimizer:
             csv_fields += "space,time,alpha,beta"
         message_file = open(self.file_name, "w")
         message_file.write(csv_fields)

@@ -18,9 +18,6 @@ class WorkerOptimizer(WorkerBase):
         self.dist_epoch  = torch.zeros(1, device=self.device)
         self.dist_factor = torch.zeros(1, device=self.device)
 
-        self.alpha_bar = 1.0
-        self.beta_bar  = 1 - self.alpha_bar
-
         self.cur_worker_grad = None
 
     def add_local_optimizer(self, local_optimizer):
@@ -32,12 +29,19 @@ class WorkerOptimizer(WorkerBase):
         self.step_counter  += [0]
 
     def local_dist_train(self):
-        if 'SAGD' in self.args.dist_optimizer:
+        if 'ESAM' in self.args.dist_optimizer:
             if self.cur_worker_grad is not None:
                 self.acc_worker_params.add_(self.cur_worker_param)
                 self.acc_worker_grads.add_(self.cur_worker_grad)
             p2 = self.args.p2 / self.args.g_comm
-            unravel_model_params(self.model, self.dist_params_tensor / self.alpha_bar, is_grad=False, operation='mix', model_weight=1-p2)
+            unravel_model_params(self.model, self.dist_params_tensor, is_grad=False, operation='mix', model_weight=1-p2)
+
+        elif 'SAGD' in self.args.dist_optimizer:
+            if self.cur_worker_grad is not None:
+                self.acc_worker_params.add_(self.cur_worker_param)
+                self.acc_worker_grads.add_(self.cur_worker_grad)
+            p2 = self.args.p2 / self.args.g_comm
+            unravel_model_params(self.model, self.dist_params_tensor, is_grad=False, operation='mix', model_weight=1-p2)
 
         elif 'BBV' in self.args.dist_optimizer:
             p2 = self.args.p2 / self.args.g_comm
@@ -80,14 +84,14 @@ class WorkerDistOptim(WorkerOptimizer):
 
         # distributed tensors
         dist_print(args, "--[Variables] Initilizing distribution variables")
-        self.dist_params_tensor = ravel_model_params(self.model, is_grad=False, device=self.device) * self.alpha_bar
+        self.dist_params_tensor = ravel_model_params(self.model, is_grad=False, device=self.device)
         self.dist_params_req = dist.broadcast_multigpu([self.dist_params_tensor], src=0, async_op=False)
         self.dist_group_params_tensor = self.dist_params_tensor.clone()
 
         # same model initialization
         self.average_buffers(); self.get_division(); self.print_information()
-        self.dist_params_tensor_msr = self.dist_params_tensor.clone() / self.alpha_bar
-        unravel_model_params(self.model, self.dist_params_tensor / self.alpha_bar, is_grad=False, operation='copy', model_weight=0.0)
+        self.dist_params_tensor_msr = self.dist_params_tensor.clone()
+        unravel_model_params(self.model, self.dist_params_tensor, is_grad=False, operation='copy', model_weight=0.0)
 
         # define other necessary counters
         self.l_comm_counter = self.g_comm_counter = 0
@@ -131,6 +135,16 @@ class WorkerDistOptim(WorkerOptimizer):
 
             self.space_prop = self.time_prop = 0.0
             self.iimatrix = torch.eye(2, device=self.device)
+
+        elif 'ESAM' in self.args.dist_optimizer:
+            self.momentum_point    = self.dist_params_tensor.clone()
+            self.newton_point      = self.dist_params_tensor.clone()
+            self.newton_point_grad = self.dist_params_tensor.clone()
+            self.last_newton_point = self.dist_params_tensor + torch.randn_like(self.dist_params_tensor)
+            self.last_newton_point_grad = self.last_newton_point - self.dist_params_tensor
+            self.last_pred_point = None
+            self.last_pred_point_grad = None
+            self.space_prop = self.time_prop = 0.0
 
     def dist_lsgd_train(self):
         # 1. update messages
@@ -224,13 +238,58 @@ class WorkerDistOptim(WorkerOptimizer):
         test_loss, test_error = self.local_center_test()
         return test_loss, test_error
 
+    def dist_esam_train(self):
+        # communication
+        center_worker_param  = self.acc_worker_params.clone() - self.local_cur_lr * self.acc_worker_grads
+        center_worker_param /= self.args.g_comm
+        # center_worker_param  = self.cur_worker_param.clone()
+        dist.all_reduce_multigpu([center_worker_param], op=torch.distributed.ReduceOp.AVG, async_op=False)
+        self.dist_params_tensor_msr.mul_(0.5).add_(center_worker_param, alpha=0.5)
+
+        # calculate newton
+        self.newton_point = self.dist_params_tensor.clone()
+        self.newton_point_grad = (self.dist_params_tensor - center_worker_param) / self.local_cur_lr
+
+        _last_newton_point = self.newton_point.clone()
+        _last_newton_point_grad = self.newton_point_grad.clone()
+        uncorrected_step_norm  = (self.newton_point - self.last_newton_point).norm() + 1e-16
+
+        # update newton
+        for i in range(len(self.division_indices)-1):
+            self.nesterov_acceleration(i, self.division_indices[i], self.division_indices[i+1], None, None, None, None)
+
+        corrected_step_norm = (self.newton_point - self.last_newton_point).norm()
+        self.time_prop = (corrected_step_norm / uncorrected_step_norm).item()
+        self.last_newton_point = _last_newton_point
+        self.last_newton_point_grad = _last_newton_point_grad
+        self.last_pred_point = self.newton_point.clone()
+        self.last_pred_point_grad = self.newton_point_grad.clone()
+
+        # update each model's parameters
+        self.dist_params_tensor = self.newton_point - self.newton_point_grad * self.local_cur_lr
+        weight_drop_gap = len(self.train_loader.dataset) // (self.args.batch_size * self.args.g_comm)
+        if weight_drop_gap == 0 or (self.dist_counter + 1) % weight_drop_gap == 0:
+            self.dist_params_tensor = self.dist_params_tensor * (1 - self.args.sp * self.local_cur_lr / self.cur_lr)
+
+        # pulling each model's parameters
+        copy_model_params(self.cur_worker_param, self.model)
+        for i in range(len(self.division_indices)-1):
+            pulling_strength = self.args.c2
+            head, tail = self.division_indices[i], self.division_indices[i+1]
+            self.cur_worker_param[head:tail].mul_(1 - pulling_strength).add_(self.dist_params_tensor[head:tail], alpha = pulling_strength)
+        unravel_model_params(self.model, self.cur_worker_param, is_grad=False, operation='copy')
+
+        self.cur_train_num_iters = 0
+        self.acc_worker_params.zero_()
+        self.acc_worker_grads.zero_()
+
     def dist_sagd_train(self):
         # communication
         center_worker_param  = self.acc_worker_params.clone() - self.local_cur_lr * self.acc_worker_grads
         center_worker_param /= self.args.g_comm
         # center_worker_param  = self.cur_worker_param.clone()
         dist.all_reduce_multigpu([center_worker_param], op=torch.distributed.ReduceOp.AVG, async_op=False)
-        self.dist_params_tensor_msr.mul_(0.5).add_(center_worker_param / self.alpha_bar, alpha=0.5)
+        self.dist_params_tensor_msr.mul_(0.5).add_(center_worker_param, alpha=0.5)
 
         # calculate newton
         self.newton_point = self.dist_params_tensor.clone()
@@ -271,7 +330,7 @@ class WorkerDistOptim(WorkerOptimizer):
         for i in range(len(self.division_indices)-1):
             pulling_strength = self.args.c2
             head, tail = self.division_indices[i], self.division_indices[i+1]
-            self.cur_worker_param[head:tail].mul_(1 - pulling_strength).add_(self.dist_params_tensor[head:tail] / self.alpha_bar, alpha = pulling_strength)
+            self.cur_worker_param[head:tail].mul_(1 - pulling_strength).add_(self.dist_params_tensor[head:tail], alpha = pulling_strength)
         unravel_model_params(self.model, self.cur_worker_param, is_grad=False, operation='copy')
 
         self.cur_train_num_iters = 0
@@ -423,6 +482,15 @@ class WorkerDistOptim(WorkerOptimizer):
         test_loss, test_error = self.local_center_test()
         return test_loss, test_error
 
+    def dist_esam_test(self):
+        # self.dist_buffers_tensor = ravel_model_buffers(self.model, is_grad=False, device=self.device)
+        # self.dist_buffers_req = dist.all_reduce_multigpu([self.dist_buffers_tensor], op=torch.distributed.ReduceOp.AVG, async_op=False)
+        # unravel_model_buffers(self.model_center, self.dist_buffers_tensor, is_grad=False, operation='copy')
+
+        unravel_model_params(self.model_center, self.dist_params_tensor_msr, is_grad=False, operation='copy')
+        test_loss, test_error = self.local_center_test()
+        return test_loss, test_error
+
     def dist_train(self):
         ''' distributed training '''
         dist.barrier()
@@ -440,6 +508,9 @@ class WorkerDistOptim(WorkerOptimizer):
 
         elif 'SAGD' in self.args.dist_optimizer:
             self.dist_sagd_train()
+
+        elif 'ESAM' in self.args.dist_optimizer:
+            self.dist_esam_train()
 
         if 'CIFAR' in self.args.dataset:
             if self.args.model == 'resnet20':
@@ -470,21 +541,27 @@ class WorkerDistOptim(WorkerOptimizer):
             unravel_model_buffers(self.model_center, self.dist_buffers_tensor, is_grad=False, operation='copy')
         except:
             pass
+        
+        try:
+            if 'LSGD' in self.args.dist_optimizer:
+                test_loss, test_error = self.dist_lsgd_test()
 
-        if 'LSGD' in self.args.dist_optimizer:
-            test_loss, test_error = self.dist_lsgd_test()
+            elif 'EASGD' in self.args.dist_optimizer:
+                test_loss, test_error = self.dist_easgd_test()
 
-        elif 'EASGD' in self.args.dist_optimizer:
-            test_loss, test_error = self.dist_easgd_test()
+            elif 'BBV' in self.args.dist_optimizer:
+                test_loss, test_error = self.dist_bbv_test()
 
-        elif 'BBV' in self.args.dist_optimizer:
-            test_loss, test_error = self.dist_bbv_test()
+            elif 'SAGD' in self.args.dist_optimizer:
+                test_loss, test_error = self.dist_sagd_test()
 
-        elif 'SAGD' in self.args.dist_optimizer:
-            test_loss, test_error = self.dist_sagd_test()
+            elif 'ESAM' in self.args.dist_optimizer:
+                test_loss, test_error = self.dist_esam_test()
 
-        elif self.args.dist_optimizer == 'DataParallel':
-            test_loss, test_error = self.dist_dataparallel_test()
+            elif self.args.dist_optimizer == 'DataParallel':
+                test_loss, test_error = self.dist_dataparallel_test()
+        except:
+            print('The optimizer is not well-defined.')
 
         # collect results
         self.dist_error_loss.zero_()
@@ -498,6 +575,9 @@ class WorkerDistOptim(WorkerOptimizer):
                 print('  -- M : (sapce:%.1f%%) (time:%.1f%%) (norm:%.1f)'\
                     %(100.*self.space_prop, 100.*self.time_prop, self.dist_params_tensor.norm().item()) )
             elif 'SAGD' in self.args.dist_optimizer:
+                print('  -- M : (sapce:%.1f%%) (time:%.1f%%) (norm:%.1f)'\
+                    %(100.*self.space_prop, 100.*self.time_prop, self.dist_params_tensor.norm().item()) )
+            elif 'ESAM' in self.args.dist_optimizer:
                 print('  -- M : (sapce:%.1f%%) (time:%.1f%%) (norm:%.1f)'\
                     %(100.*self.space_prop, 100.*self.time_prop, self.dist_params_tensor.norm().item()) )
             for rank in range(self.args.world_size):
