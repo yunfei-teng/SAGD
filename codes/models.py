@@ -1,7 +1,7 @@
 import torch
 import torch.nn as nn
-import torch.nn.functional as F
 import torch.nn.init as init
+import torch.nn.functional as F
 
 def kaiming_weights_init(m):
     if isinstance(m, nn.Linear) or isinstance(m, nn.Conv2d):
@@ -205,6 +205,9 @@ class Wide_ResNet(nn.Module):
 
 def wrn28x10(num_classes=100):
     return Wide_ResNet(28, 10, 0.3, num_classes)
+
+def wrn34x10(num_classes=100):
+    return Wide_ResNet(34, 10, 0.3, num_classes)
 
 def wrn40x10(num_classes=100):
     return Wide_ResNet(40, 10, 0.3, num_classes)

@@ -8,7 +8,8 @@ import torchvision.transforms as transforms
 import torch.multiprocessing as mp
 from torch.multiprocessing.spawn import _wrap
 from torch.multiprocessing.spawn import ProcessContext
-from models import easgd7l, resnet20, resnet34, vgg16, wrn28x10, wrn40x10
+from models import easgd7l, resnet20, resnet34, vgg16
+from models import wrn28x10, wrn34x10, wrn40x10
 
 class DistSpawnProcess:
     def __init__(self, daemon=False, join=True):
@@ -51,6 +52,8 @@ def get_model(args):
         return resnet34(num_classes)
     elif args.model == 'vgg16':
         return vgg16(num_classes)
+    elif args.model == 'wrn34x10':
+        return wrn34x10(num_classes)
     elif args.model == 'wrn28x10':
         return wrn28x10(num_classes)
     elif args.model == 'wrn40x10':

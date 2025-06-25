@@ -511,19 +511,15 @@ class WorkerDistOptim(WorkerOptimizer):
 
         elif 'ESAM' in self.args.dist_optimizer:
             self.dist_esam_train()
-
+        
         if 'CIFAR' in self.args.dataset:
-            if self.args.model == 'resnet20':
+            if self.args.model == 'cnn7':
                 lr_drops_epochs = 100
-            elif self.args.model == 'cnn7':
-                lr_drops_epochs = 100
-            elif self.args.model == 'resnet34':
-                lr_drops_epochs = 100 #150
             elif self.args.model == 'vgg16':
                 lr_drops_epochs = 100
-            elif self.args.model == 'wrn28x10':
+            elif 'resnet' in self.args.model:
                 lr_drops_epochs = 100
-            elif self.args.model == 'wrn40x10':
+            elif 'wrn' in self.args.model:
                 lr_drops_epochs = 100
 
         elif 'ImageNet' in self.args.dataset:
