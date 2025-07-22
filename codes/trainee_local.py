@@ -72,7 +72,11 @@ class Trainee:
             m_output = self.model(m_data)
             m_error  = (torch.argmax(m_output.data, dim = 1) != m_target).sum() / self.args.batch_size
             m_loss   = self.criterion(m_output, m_target) / self.args.batch_size
-            m_loss.backward()
+            if 'DataParallel' in self.args.dist_optimizer:
+                with self.model.no_sync():
+                    m_loss.backward()
+            else:
+                m_loss.backward()
             with torch.no_grad():
                 batch_loss  += m_loss.item()
                 batch_error += m_error.item()

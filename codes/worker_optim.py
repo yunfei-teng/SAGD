@@ -72,7 +72,7 @@ class WorkerDistOptim(WorkerOptimizer):
         if args.dist_sampler:
             self.train_loader = to_dist_train_loader(args, self.train_loader)
 
-        if args.dist_optimizer == 'DataParallel':
+        if 'DataParallel' in args.dist_optimizer:
             self.model = torch.nn.parallel.DistributedDataParallel(self.model, device_ids=[self.my_gpu], output_device=self.my_gpu)
             
         # barrier test
@@ -282,6 +282,87 @@ class WorkerDistOptim(WorkerOptimizer):
         self.cur_train_num_iters = 0
         self.acc_worker_params.zero_()
         self.acc_worker_grads.zero_()
+
+    # def dist_esam_train(self):
+    #     # =============== COMMUNICATION PHASE =============== 
+    #     # Compute worker parameters after local gradient step
+    #     use_last_x = False
+    #     if use_last_x:
+    #         center_worker_param  = self.cur_worker_param.clone()
+    #     else:
+    #         center_worker_param  = self.acc_worker_params - self.local_cur_lr * self.acc_worker_grads
+    #         center_worker_param /= self.args.g_comm  # Scale by communication group size
+
+    #     # Global parameter averaging (synchronous)
+    #     dist.all_reduce_multigpu([center_worker_param], op=torch.distributed.ReduceOp.AVG, async_op=False)
+
+    #     # Update momentum-based parameter tracker (EMA)
+    #     self.dist_params_tensor_msr.mul_(0.5).add_(center_worker_param, alpha=0.5)
+
+    #     # ============= NEWTON POINT CALCULATION =============
+    #     self.newton_point = self.dist_params_tensor.clone()
+    #     self.newton_point_grad = (self.dist_params_tensor - center_worker_param) / self.local_cur_lr
+
+    #     # Cache current state for later comparison
+    #     previous_newton_point = self.newton_point.clone()
+    #     previous_newton_grad = self.newton_point_grad.clone()
+    #     base_step_norm = (self.newton_point - self.last_newton_point).norm() + 1e-16
+
+    #     # ============= NESTEROV ACCELERATION UPDATE =============
+    #     # Apply acceleration to parameter segments
+    #     for segment_idx in range(len(self.division_indices)-1):
+    #         start_idx = self.division_indices[segment_idx]
+    #         end_idx = self.division_indices[segment_idx+1]
+    #         self.nesterov_acceleration(segment_idx, start_idx, end_idx, None, None, None, None)
+
+    #     # Compute corrected step magnitude
+    #     accelerated_step_norm = (self.newton_point - self.last_newton_point).norm()
+    #     self.time_prop = accelerated_step_norm / base_step_norm
+        
+    #     # Update historical references
+    #     self.last_newton_point = previous_newton_point
+    #     self.last_newton_point_grad = previous_newton_grad
+    #     self.last_pred_point = self.newton_point.clone()
+    #     self.last_pred_point_grad = self.newton_point_grad.clone()
+
+    #     # ============= PARAMETER SYNCHRONIZATION =============
+    #     # Apply gradient step to distributed parameters
+    #     self.dist_params_tensor = self.newton_point - self.newton_point_grad * self.local_cur_lr
+        
+    #     # Periodic weight decay application
+    #     weight_decay_interval = len(self.train_loader.dataset) // (self.args.batch_size * self.args.g_comm)
+    #     apply_weight_decay = (
+    #         weight_decay_interval > 0 and 
+    #         (self.dist_counter + 1) % weight_decay_interval == 0
+    #     )
+    #     if apply_weight_decay:
+    #         decay_factor = 1 - self.args.sp * self.local_cur_lr / self.cur_lr
+    #         self.dist_params_tensor *= decay_factor
+
+    #     # ============= MODEL PARAMETER UPDATE =============
+    #     # Transfer parameters to model
+    #     copy_model_params(self.cur_worker_param, self.model)
+        
+    #     # Apply parameter mixing (local + distributed parameters)
+    #     pulling_strength = self.args.c2
+    #     for segment_idx in range(len(self.division_indices)-1):
+    #         start_idx = self.division_indices[segment_idx]
+    #         end_idx = self.division_indices[segment_idx+1]
+            
+    #         # Linear interpolation: (1 - α)*local + α*global
+    #         self.cur_worker_param[start_idx:end_idx].mul_(1 - pulling_strength)
+    #         self.cur_worker_param[start_idx:end_idx].add_(
+    #             self.dist_params_tensor[start_idx:end_idx], 
+    #             alpha=pulling_strength
+    #         )
+        
+    #     # Update model with synchronized parameters
+    #     unravel_model_params(self.model, self.cur_worker_param, is_grad=False, operation='copy')
+
+    #     # ============= RESET ACCUMULATORS =============
+    #     self.cur_train_num_iters = 0
+    #     self.acc_worker_params.zero_()
+    #     self.acc_worker_grads.zero_()
 
     def dist_sagd_train(self):
         # communication
@@ -554,7 +635,7 @@ class WorkerDistOptim(WorkerOptimizer):
             elif 'ESAM' in self.args.dist_optimizer:
                 test_loss, test_error = self.dist_esam_test()
 
-            elif self.args.dist_optimizer == 'DataParallel':
+            elif  'DataParallel' in self.args.dist_optimizer:
                 test_loss, test_error = self.dist_dataparallel_test()
         except:
             print('The optimizer is not well-defined.')

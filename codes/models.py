@@ -203,11 +203,11 @@ class Wide_ResNet(nn.Module):
         out = self.classifier(torch.flatten(out, 1))
         return out
 
+def wrn16x10(num_classes=100):
+    return Wide_ResNet(16, 10, 0.3, num_classes)
+
 def wrn28x10(num_classes=100):
     return Wide_ResNet(28, 10, 0.3, num_classes)
-
-def wrn34x10(num_classes=100):
-    return Wide_ResNet(34, 10, 0.3, num_classes)
 
 def wrn40x10(num_classes=100):
     return Wide_ResNet(40, 10, 0.3, num_classes)

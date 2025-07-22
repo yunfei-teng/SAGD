@@ -26,7 +26,7 @@ class Options():
         parser.add_argument('--model', type = str, default='resnet20')
 
         parser.add_argument('--use_epochs', action='store_true') 
-        parser.add_argument('--epochs', type = int, default=5)
+        parser.add_argument('--epochs', type = int, default=150)
         parser.add_argument('--minutes', default=0.2, type=float)
         parser.add_argument('--hours'  , default=0.0, type=float)
         parser.add_argument('--check_point_epochs', default=30, type=int)
@@ -76,7 +76,7 @@ class Options():
         parser.add_argument('--etagamma', type = float, default=0.99, help='SGLD step size')
         parser.add_argument('--weight_averaging', default=False, action='store_true')
 
-        parser.add_argument('--num_gpus', default=4, type=int)
+        parser.add_argument('--num_gpus', default=16, type=int)
         parser.add_argument('--dist_ip', default="216.165.115.98", type=str)
         parser.add_argument('--dist_port', default="2432", type=str)
         parser.add_argument('--dist_backend', default="nccl", type=str)
@@ -144,7 +144,7 @@ class Options():
 
         if not args.dist_optimizer == 'LSGD':
             args.no_prox = True
-        if args.dist_optimizer == 'DataParallel':
+        if 'DataParallel' in args.dist_optimizer:
             args.l_comm = args.g_comm = 1
         args.num_gpus = min(args.num_gpus, torch.cuda.device_count())
 
