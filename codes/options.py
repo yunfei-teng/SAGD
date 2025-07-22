@@ -33,7 +33,7 @@ class Options():
 
         parser.add_argument('--batch_size', type = int, default=128)
         parser.add_argument('--train_batch_size', type = int, default=256)
-        parser.add_argument('--test_batch_size', type = int, default=1000)
+        parser.add_argument('--test_batch_size', type = int, default=1024)
         parser.add_argument('--lr', type = float, default=0.01)
         parser.add_argument('--wd', type = float, default=1e-4)
         parser.add_argument('--mom', type = float, default=0.0)

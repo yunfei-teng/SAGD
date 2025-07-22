@@ -59,21 +59,22 @@ def get_model(args):
     elif args.model == 'wrn40x10':
         return wrn40x10(num_classes)
     elif args.model == 'resnet50':
-        return torchvision.models.resnet50(pretrained=False)
+        return torchvision.models.resnet50(weights=None)
     else:
         raise ValueError("wrong model name!")
 
 def get_data_loader(args):
     '''return train and test dataloader'''
     normalize   = None
-    num_loaders = 4
     is_pin_mem  = True
+
+    num_loaders = 4
     persistent_workers = num_loaders > 0
 
     if 'CIFAR' in args.dataset:
         # https://github.com/kuangliu/pytorch-cifar/blob/master/main.py
         normalize = transforms.Normalize((0.4914, 0.4822, 0.4465),
-                                        (0.2023, 0.1994, 0.2010))
+                                         (0.2023, 0.1994, 0.2010))
 
         # [transformation]
         transformTR = transforms.Compose([
@@ -99,26 +100,28 @@ def get_data_loader(args):
                                                     download=False)
 
     elif args.dataset == 'ImageNet':
-        traindir = os.path.join(args.datadir, 'train')
-        valdir = os.path.join(args.datadir, 'val')
-        # [normalization]
+        traindir = os.path.join(args.datadir, 'imagenet/train')
+        valdir = os.path.join(args.datadir, 'imagenet/val')
+
         normalize = transforms.Normalize(mean=[0.485, 0.456, 0.406],
                                         std=[0.229, 0.224, 0.225])
 
         # [dataset]
         train_dataset = dsets.ImageFolder(
-                traindir,
-                transforms.Compose([
-                    transforms.RandomResizedCrop(224),
-                    transforms.RandomHorizontalFlip(),
-                    transforms.ToTensor(),
-                    normalize,
-                ]))
-        test_dataset = dsets.ImageFolder(valdir, transforms.Compose([
-            transforms.Resize(256),
-            transforms.CenterCrop(224),
-            transforms.ToTensor(),
-            normalize,
+            traindir,
+            transforms.Compose([
+                transforms.RandomResizedCrop(224),
+                transforms.RandomHorizontalFlip(),
+                transforms.ToTensor(),
+                normalize,
+        ]))
+        test_dataset = dsets.ImageFolder(
+            valdir,
+            transforms.Compose([
+                transforms.Resize(256),
+                transforms.CenterCrop(224),
+                transforms.ToTensor(),
+                normalize,
         ]))
 
     # [data loader]
