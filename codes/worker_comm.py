@@ -25,6 +25,7 @@ class WorkerComm(WorkerBase):
         self.running_grads = torch.zeros_like(self.head_params)
 
     def comm_local_train(self, data, target, batch_begin):
+        dist.barrier()
         self.cur_train_num_iters   += 1
         self.local_train_num_iters += 1
 

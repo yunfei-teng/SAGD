@@ -30,7 +30,12 @@ if __name__ == "__main__":
     args = Options().parse()
     warnings.filterwarnings("ignore", category=DeprecationWarning)
 
-    if not args.dataset == 'ImageNet':
+    if args.dataset == 'SVHN':
+        dsets.__dict__[args.dataset](root=args.datadir, split='train', download=True)
+        dsets.__dict__[args.dataset](root=args.datadir, split= 'test', download=True)        
+    elif args.dataset == 'ImageNet':
+        resnet50 = torchvision.models.resnet50(weights=None)
+    else:
         dsets.__dict__[args.dataset](root=args.datadir, train=True, download=True)
         dsets.__dict__[args.dataset](root=args.datadir, train=False, download=True)
 

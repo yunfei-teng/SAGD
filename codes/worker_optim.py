@@ -521,6 +521,31 @@ class WorkerDistOptim(WorkerOptimizer):
 
     def local_center_test(self):
         ''' test center variable (model) with testing dataset '''
+        # # === MODIFYING START ===
+        # self.model.train()
+        # from torch.func import functional_call, hessian
+        # import torch.nn.functional as F
+
+        # # Detach & clone so they aren’t shared with the original module state
+        # params  = {k: v.detach().clone().requires_grad_(True)
+        #         for k, v in self.model.named_parameters()} 
+        # buffers = dict(self.model.named_buffers())     # probably {}
+
+        # def loss_fn(p, b, xb, yb):
+        #     logits = functional_call(self.model, (p, b), (xb,))
+        #     return F.cross_entropy(logits, yb)                 # scalar !
+        
+        # for xb, yb in self.test_loader:
+        #     xb, yb = xb[:2].to(self.device), yb[:2].to(self.device)
+        #     print(xb.shape, y.shape, flush=True)
+        #     H = hessian(loss_fn)(params, buffers, xb, yb)      # PyTree
+
+        #     trace_H = sum(b.diagonal().square().sum() for r in H.values() for b in r.values())
+        #     print("trace =", trace_H.item())
+        #     break                                            # remove break ⇡ if you really want every batch
+        # # === MODIFYING END ===
+
+        self.model_center.eval()
         with torch.no_grad():
             # re-run train loader to update statistics information in batch norm layers
             if any([m in self.args.model for m in ('wrn', 'resnet', 'vgg')]):
@@ -529,7 +554,6 @@ class WorkerDistOptim(WorkerOptimizer):
                     data = data.to(self.device, non_blocking=True)
                     output = self.model_center(data)
 
-            self.model_center.eval()
             loss, correct = 0, 0
             for data, target in self.test_loader:
                 data = data.to(self.device, non_blocking=True)
@@ -574,7 +598,6 @@ class WorkerDistOptim(WorkerOptimizer):
 
     def dist_train(self):
         ''' distributed training '''
-        dist.barrier()
         dist_op = torch.distributed.ReduceOp.AVG if self.args.dist_sampler else torch.distributed.ReduceOp.SUM
         self.dist_epoch.copy_(self.epoch); dist.all_reduce_multigpu([self.dist_epoch], op=dist_op, async_op=False)
 
@@ -593,18 +616,21 @@ class WorkerDistOptim(WorkerOptimizer):
         elif 'ESAM' in self.args.dist_optimizer:
             self.dist_esam_train()
         
-        if 'CIFAR' in self.args.dataset:
-            if self.args.model == 'cnn7':
-                lr_drops_epochs = 100
-            elif self.args.model == 'vgg16':
-                lr_drops_epochs = 100
-            elif 'resnet' in self.args.model:
-                lr_drops_epochs = 100
-            elif 'wrn' in self.args.model:
-                lr_drops_epochs = 100
+        # if 'CIFAR' in self.args.dataset or 'SVHN' in self.args.dataset:
+        #     if self.args.model == 'cnn7':
+        #         lr_drops_epochs = 100
+        #     elif self.args.model == 'vgg16':
+        #         lr_drops_epochs = 100
+        #     elif 'resnet' in self.args.model:
+        #         lr_drops_epochs = 100
+        #     elif 'wrn' in self.args.model:
+        #         lr_drops_epochs = 100
 
-        elif 'ImageNet' in self.args.dataset:
+        if 'ImageNet' in self.args.dataset:
             lr_drops_epochs = 30
+        else:
+            lr_drops_epochs = 100
+            # lr_drops_epochs = 100 * int(self.args.batch_size) // 128
 
         self.local_cur_lr = self.cur_lr * (0.1 ** (self.dist_epoch.item() // lr_drops_epochs))
         for param_group in self.local_optimizer.param_groups:

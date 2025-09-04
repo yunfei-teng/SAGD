@@ -131,8 +131,10 @@ class Options():
         if args.suffix:
             suffix = ('_' + args.suffix.format(**vars(args))) if args.suffix != '' else ''
             args.exp_name = args.exp_name + suffix
-        
-        if args.dataset.lower() == 'cifar' or args.dataset.lower() == 'cifar10':
+
+        if args.dataset.lower() == 'svhn':
+            args.dataset = 'SVHN'
+        elif args.dataset.lower() == 'cifar' or args.dataset.lower() == 'cifar10':
             args.dataset = 'CIFAR10'
         elif args.dataset.lower() == 'cifar100':
             args.dataset = 'CIFAR100'
@@ -147,6 +149,7 @@ class Options():
         if 'DataParallel' in args.dist_optimizer:
             args.l_comm = args.g_comm = 1
         args.num_gpus = min(args.num_gpus, torch.cuda.device_count())
+        # args.epochs = int(128 / args.batch_size * args.epochs)
 
         # reset options
         if args.g_comm < args.l_comm:

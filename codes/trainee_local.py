@@ -53,7 +53,7 @@ class Trainee:
                 batch_loss    += m_loss.item()
                 batch_error   += m_error.item()
             m_index  = n_index
-
+        
         copy_model_params(self.cur_worker_param, self.model)
         copy_model_grads(self.cur_worker_grad, self.model)
         # self.cur_worker_grad = self.cur_worker_grad / (self.cur_worker_grad.norm() + 1e-8)

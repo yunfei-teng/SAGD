@@ -8,7 +8,8 @@ import torchvision.transforms as transforms
 import torch.multiprocessing as mp
 from torch.multiprocessing.spawn import _wrap
 from torch.multiprocessing.spawn import ProcessContext
-from models import easgd7l, resnet20, resnet34, vgg16
+from models import cnn5, easgd7l, vgg16
+from models import resnet18, resnet20, resnet34
 from models import wrn16x10, wrn28x10, wrn40x10
 
 class DistSpawnProcess:
@@ -43,9 +44,11 @@ class DistSpawnProcess:
 
 def get_model(args):
     '''return pre-*defined* model'''
-    num_classes = 10 if args.dataset == 'CIFAR10' else 100
+    num_classes = 100 if '100' in args.dataset else 10
     if args.model == 'cnn7':
         return easgd7l(num_classes)
+    elif args.model == 'cnn5':
+        return cnn5(num_classes)
     elif args.model == 'resnet20':
         return resnet20(num_classes)
     elif args.model == 'resnet34':
@@ -58,6 +61,8 @@ def get_model(args):
         return wrn28x10(num_classes)
     elif args.model == 'wrn40x10':
         return wrn40x10(num_classes)
+    elif args.model == 'resnet18':
+        return resnet18(num_classes)
     elif args.model == 'resnet50':
         return torchvision.models.resnet50(weights=None)
     else:
@@ -71,10 +76,37 @@ def get_data_loader(args):
     num_loaders = 4
     persistent_workers = num_loaders > 0
 
-    if 'CIFAR' in args.dataset:
+    if 'SVHN' in args.dataset:
+        normalize = transforms.Normalize(mean=(0.485, 0.456, 0.406),
+                                          std=(0.229, 0.224, 0.225))
+
+        # [transformation]
+        transformTR = transforms.Compose([
+                        transforms.RandomHorizontalFlip(),
+                        transforms.RandomCrop(28),
+                        transforms.ToTensor(),
+                        normalize,
+                    ])
+        transformTE = transforms.Compose([
+                        transforms.CenterCrop(28),
+                        transforms.ToTensor(),
+                        normalize,
+                    ])
+
+        # [dataset]
+        train_dataset = dsets.__dict__[args.dataset](root=args.datadir,
+                                                    split='train',
+                                                    transform=transformTR,
+                                                    download=False)
+        test_dataset = dsets.__dict__[args.dataset](root=args.datadir,
+                                                    split='test',
+                                                    transform=transformTE,
+                                                    download=False)
+
+    elif 'CIFAR' in args.dataset:
         # https://github.com/kuangliu/pytorch-cifar/blob/master/main.py
-        normalize = transforms.Normalize((0.4914, 0.4822, 0.4465),
-                                         (0.2023, 0.1994, 0.2010))
+        normalize = transforms.Normalize(mean=(0.4914, 0.4822, 0.4465),
+                                          std=(0.2023, 0.1994, 0.2010))
 
         # [transformation]
         transformTR = transforms.Compose([
@@ -104,7 +136,7 @@ def get_data_loader(args):
         valdir = os.path.join(args.datadir, 'imagenet/val')
 
         normalize = transforms.Normalize(mean=[0.485, 0.456, 0.406],
-                                        std=[0.229, 0.224, 0.225])
+                                          std=[0.229, 0.224, 0.225])
 
         # [dataset]
         train_dataset = dsets.ImageFolder(
@@ -140,6 +172,7 @@ def get_data_loader(args):
                                     pin_memory=is_pin_mem,
                                     persistent_workers=persistent_workers)
 
+    # print('=========== The dataset is loaded ===========')
     return train_dataset, train_loader, test_dataset, test_loader
 
 def make_directories(paths):

@@ -21,7 +21,81 @@ class View(nn.Module):
         super(View, self).__init__()
     def forward(self, x):
         return x.view(x.size(0), -1)
+
+class CNN5(nn.Module):
+    """
+    CNN‑5 : 5‑convolutional‑layer classifier for 28×28 RGB images
+
+    Pipeline & tensor shapes
+    ┌─────────────────── Input ─────────────────────┐
+    │   3 × 28 × 28                                     │
+    ├────────────── Block 1 (2 conv + pool) ───────────┤
+    │  64 × 14 × 14                                    │
+    ├────────────── Block 2 (2 conv + pool) ───────────┤
+    │ 128 ×  7 ×  7                                    │
+    ├────────────── Block 3 (1 conv) ──────────────────┤
+    │ 256 ×  7 ×  7                                    │
+    ├────────── Global AvgPool (7×7 → 1×1) ────────────┤
+    │ 256                                             │
+    └────────────── Fully‑connected ──────────────────┘
     
+    logits →  num_classes
+    """
+
+    def __init__(self, num_classes: int = 10):
+        super().__init__()
+
+        # -------- Block 1: 3 → 64 → 64 ; 28 → 14 --------
+        self.block1 = nn.Sequential(
+            nn.Conv2d(3, 64, 3, padding=1, bias=True),
+            nn.ReLU(inplace=True),
+            nn.Conv2d(64, 64, 3, padding=1, bias=True),
+            nn.ReLU(inplace=True),
+            nn.MaxPool2d(2)      # 28 → 14
+        )
+
+        # -------- Block 2: 64 → 128 → 128 ; 14 → 7 -------
+        self.block2 = nn.Sequential(
+            nn.Conv2d(64, 128, 3, padding=1, bias=True),
+            nn.ReLU(inplace=True),
+            nn.Conv2d(128, 128, 3, padding=1, bias=True),
+            nn.ReLU(inplace=True),
+            nn.MaxPool2d(2)      # 14 → 7
+        )
+
+        # -------- Block 3: 128 → 256 (single conv) -------
+        self.block3 = nn.Sequential(
+            nn.Conv2d(128, 256, 3, padding=1, bias=True),
+            nn.ReLU(inplace=True),
+        )
+
+        # -------- Classification head --------------------
+        self.fc = nn.Linear(256, num_classes)
+        self._init_weights()
+
+    # ----------------------------------------------------
+    # Kaiming/He initialisation for ReLU layers
+    # ----------------------------------------------------
+    def _init_weights(self):
+        for m in self.modules():
+            if isinstance(m, nn.Conv2d):
+                nn.init.kaiming_normal_(m.weight, nonlinearity="relu")
+                if m.bias is not None:
+                    nn.init.zeros_(m.bias)
+
+    # ----------------------------------------------------
+    # Forward pass
+    # ----------------------------------------------------
+    def forward(self, x):
+        x = self.block1(x)                    # 64 × 14 × 14
+        x = self.block2(x)                    # 128 × 7 × 7
+        x = self.block3(x)                    # 256 × 7 × 7
+        x = F.adaptive_avg_pool2d(x, 1).flatten(1)  # 256
+        return self.fc(x)                     # logits
+
+def cnn5(num_classes: int = 10) -> CNN5:
+    return CNN5(num_classes)
+
 # 7-layer model from section 5.1 of EASGD paper (https://arxiv.org/pdf/1412.6651.pdf)
 class EASGD_7_layer(nn.Module):
     def __init__(self, num_classes=10):
@@ -32,7 +106,7 @@ class EASGD_7_layer(nn.Module):
             nn.Conv2d(128,  64, 3), nn.ReLU(True), # 256
         )
         self.classifier = nn.Sequential(
-            nn.Linear(256, 256),  nn.Dropout(0.5), nn.Linear(256, num_classes),
+            nn.Linear(256, 256), nn.Dropout(0.5), nn.Linear(256, num_classes),
         )
 
     def forward(self, x):
@@ -211,3 +285,82 @@ def wrn28x10(num_classes=100):
 
 def wrn40x10(num_classes=100):
     return Wide_ResNet(40, 10, 0.3, num_classes)
+
+# === Use a modified ResNet-18 for SVHN dataset ===
+class SVHNBasicBlock(nn.Module):
+    expansion = 1 # output channel multiplier (kept at 1)
+    def __init__(self, in_planes, planes, stride=1, downsample=None):
+        super().__init__()
+        self.conv1 = nn.Conv2d(in_planes, planes, 3, stride, 1, bias=False)
+        self.bn1   = nn.BatchNorm2d(planes)
+        self.conv2 = nn.Conv2d(planes, planes, 3, 1, 1, bias=False)
+        self.bn2   = nn.BatchNorm2d(planes)
+        self.relu  = nn.ReLU(inplace=True)
+        self.downsample = downsample      # 1×1 conv if we need to match shapes
+
+    def forward(self, x):
+        identity = x
+        out = self.relu(self.bn1(self.conv1(x)))
+        out = self.bn2(self.conv2(out))
+        if self.downsample is not None:
+            identity = self.downsample(x)
+        return self.relu(out + identity)
+
+class SVHNResNet18(nn.Module):
+    def __init__(self, num_classes: int = 10):
+        super().__init__()
+
+        # -------- Stem: (3×32×32) → (64×32×32) --------------------
+        self.in_planes = 64
+        self.conv1 = nn.Conv2d(3, 64, 3, stride=1, padding=1, bias=False)
+        self.bn1   = nn.BatchNorm2d(64)
+        self.relu  = nn.ReLU(inplace=True)
+        # (No early max‑pool)
+
+        # -------- Four stages, 2 blocks each ----------------------
+        self.layer1 = self._make_layer( 64, blocks=2, stride=1)  # 32×32
+        self.layer2 = self._make_layer(128, blocks=2, stride=2)  # 16×16
+        self.layer3 = self._make_layer(256, blocks=2, stride=2)  # 8×8
+        self.layer4 = self._make_layer(512, blocks=2, stride=2)  # 4×4
+
+        self.pool = nn.AdaptiveAvgPool2d(1)        # 512×1×1
+        self.fc   = nn.Linear(512, num_classes)
+
+        self._init_weights()
+
+    # ---- helper to stack residual blocks -------------------------
+    def _make_layer(self, planes, blocks, stride):
+        downsample = None
+        if stride != 1 or self.in_planes != planes:
+            downsample = nn.Sequential(
+                nn.Conv2d(self.in_planes, planes, 1, stride, bias=False),
+                nn.BatchNorm2d(planes)
+            )
+        layers = [SVHNBasicBlock(self.in_planes, planes, stride, downsample)]
+        self.in_planes = planes
+        for _ in range(1, blocks):
+            layers.append(SVHNBasicBlock(self.in_planes, planes))
+        return nn.Sequential(*layers)
+
+    # ---- Kaiming/He weight initialisation ------------------------
+    def _init_weights(self):
+        for m in self.modules():
+            if isinstance(m, nn.Conv2d):
+                nn.init.kaiming_normal_(m.weight, mode="fan_out",
+                                        nonlinearity="relu")
+            elif isinstance(m, nn.BatchNorm2d):
+                nn.init.constant_(m.weight, 1.)
+                nn.init.constant_(m.bias, 0.)
+
+    # ---- Forward pass -------------------------------------------
+    def forward(self, x):
+        x = self.relu(self.bn1(self.conv1(x)))  # stem
+        x = self.layer1(x)
+        x = self.layer2(x)
+        x = self.layer3(x)
+        x = self.layer4(x)
+        x = self.pool(x).flatten(1)            # global pool → (B, 512)
+        return self.fc(x)                      # logits
+
+def resnet18(num_classes=10):
+    return SVHNResNet18(num_classes)
