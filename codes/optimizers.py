@@ -1,56 +1,97 @@
 import torch
 from torch.optim.optimizer import Optimizer, required
 
+
 class LARS(Optimizer):
-    def __init__(self, params, lr=required, eta=0.001, momentum=0, weight_decay=0):
-        ''' Honest implementation of LARS '''
+    """
+    Honest implementation of LARS.
+
+    Args:
+        params: iterable of parameters to optimize
+        lr: base learning rate (required)
+        eta: LARS coefficient for local LR (default: 0.001)
+        momentum: momentum factor (default: 0.0)
+        weight_decay: decoupled weight decay factor (default: 0.0)
+    """
+
+    def __init__(self, params, lr=required, eta: float = 0.001, momentum: float = 0.0, weight_decay: float = 0.0):
         if lr is not required and lr < 0.0:
-            raise ValueError("Invalid learning rate: {}".format(lr))
+            raise ValueError(f"Invalid learning rate: {lr}")
+        if eta < 0.0:
+            raise ValueError(f"Invalid eta value: {eta}")
         if momentum < 0.0:
-            raise ValueError("Invalid momentum value: {}".format(momentum))
+            raise ValueError(f"Invalid momentum value: {momentum}")
         if weight_decay < 0.0:
-            raise ValueError("Invalid weight_decay value: {}".format(weight_decay))
-        defaults = dict(lr=lr, eta = eta, momentum=momentum, weight_decay=weight_decay, )
-        super(LARS, self).__init__(params, defaults)
+            raise ValueError(f"Invalid weight_decay value: {weight_decay}")
+
+        defaults = dict(lr=lr, eta=eta, momentum=momentum, weight_decay=weight_decay)
+        super().__init__(params, defaults)
 
     def __setstate__(self, state):
-        super(LARS, self).__setstate__(state)
+        super().__setstate__(state)
 
-    def step(self, cur_steps=0, max_steps=1, closure=None):
+    @torch.no_grad()
+    def step(self, cur_steps: int = 0, max_steps: int = 1, closure=None):
+        """
+        Performs a single optimization step.
+
+        Args:
+            cur_steps: current global step (for polynomial LR decay)
+            max_steps: total steps (for polynomial LR decay)
+            closure: optional closure to reevaluate the model and return the loss
+        """
         loss = None
         if closure is not None:
-            loss = closure()
+            with torch.enable_grad():
+                loss = closure()
 
         for group in self.param_groups:
-            weight_decay = group['weight_decay']
-            momentum = group['momentum']
-            eta = group['eta']
-            lr  = group['lr']
+            wd = group["weight_decay"]
+            mu = group["momentum"]
+            eta = group["eta"]
+            base_lr = group["lr"]
 
-            for p in group['params']:
+            # Polynomial decay to zero; guard against max_steps <= 0
+            if max_steps > 0:
+                decay = (1.0 - float(cur_steps) / float(max_steps))
+                decay = max(decay, 0.0)
+                global_lr = base_lr * (decay ** 2)
+            else:
+                global_lr = base_lr
+
+            for p in group["params"]:
                 if p.grad is None:
                     continue
-                d_p = p.grad.data
-                if weight_decay != 0:
-                    d_p.add_(weight_decay, p.data)
 
-                # lambda_l: LARS paper(https://arxiv.org/pdf/1708.03888.pdf)
-                # https://github.com/noahgolmant/pytorch-lars/blob/master/lars.py
-                # https://erickguan.me/2019/pytorch-parallel-model
-                #  -- (1) momentum is diffrent (PyTorch has different implementatio of momentum SGD)
-                #  -- (2) no global LR decay is employed here
-                local_lr  = eta* p.data.norm(2)/(p.grad.data.norm(2)+weight_decay*p.data.norm(2))
-                global_lr = lr* (1 - cur_steps / max_steps) ** 2
-                actual_lr = global_lr* local_lr
-                d_p.mul_(actual_lr)
+                grad = p.grad.detach()
 
-                if momentum != 0:
-                    param_state = self.state[p]
-                    if 'momentum_buffer' not in param_state:
-                        buf = param_state['momentum_buffer'] = torch.zeros_like(p.data)
-                    else:
-                        buf = param_state['momentum_buffer']
-                    buf.mul_(momentum).add_(d_p)
-                p.data.add_(-buf)
+                # L2 regularization (coupled, as in many LARS refs)
+                if wd != 0.0:
+                    grad = grad.add(p, alpha=wd)
+
+                p_norm = p.norm(2)
+                g_norm = grad.norm(2)
+
+                # Local LR: eta * ||w|| / (||g|| + wd*||w||)
+                # Safe guard for zero norms
+                if p_norm > 0 and g_norm > 0:
+                    local_lr = eta * (p_norm / (g_norm + wd * p_norm))
+                else:
+                    local_lr = 1.0  # fallback: vanilla SGD scaling
+
+                actual_lr = global_lr * local_lr
+
+                state = self.state[p]
+                if mu != 0.0:
+                    buf = state.get("momentum_buffer")
+                    if buf is None:
+                        buf = torch.zeros_like(p)
+                    # momentum: v = mu * v + actual_lr * grad
+                    buf.mul_(mu).add_(grad, alpha=actual_lr)
+                    state["momentum_buffer"] = buf
+                    p.add_(-buf)
+                else:
+                    # no momentum: w = w - actual_lr * grad
+                    p.add_(grad, alpha=-actual_lr)
 
         return loss

@@ -18,7 +18,7 @@ datadir="${datadir:-./dataset}"
 
 # Ensure we clean up child procs on exit
 cleanup() {
-  pkill -9 -f "python .*./codes/main.py" || true
+  pkill -9 python || true
 }
 trap cleanup EXIT
 
