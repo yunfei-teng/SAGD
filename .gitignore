@@ -7,3 +7,4 @@ dataset
 *.pt
 *.md~
 *.sh~
+.DS_Store

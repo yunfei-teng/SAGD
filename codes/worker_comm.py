@@ -91,7 +91,7 @@ class WorkerComm(WorkerBase):
             _text += "(%.3f,%.3f,%.3f,%.3f),"%(self.space_prop, self.time_prop, sum(self.m_alphas)/len(self.m_alphas), sum(self.m_betas)/len(self.m_betas) )
         elif 'SAGD' in self.args.dist_optimizer:
             _text += "(%.3f,%.3f,%.3f,%.3f),"%(self.space_prop, self.time_prop, sum(self.m_alphas)/len(self.m_alphas), sum(self.m_betas)/len(self.m_betas) )
-        elif 'ESAM' in self.args.dist_optimizer:
+        elif 'LSAM' in self.args.dist_optimizer:
             _text += "(%.3f,%.3f,%.3f,%.3f),"%(self.space_prop, self.time_prop, sum(self.m_alphas)/len(self.m_alphas), sum(self.m_betas)/len(self.m_betas) )
         message_file.write(_text)
         message_file.close()
@@ -120,7 +120,7 @@ class WorkerComm(WorkerBase):
             csv_fields += "space,time,alpha,beta"
         elif 'SAGD' in self.args.dist_optimizer:
             csv_fields += "space,time,alpha,beta"
-        elif 'ESAM' in self.args.dist_optimizer:
+        elif 'LSAM' in self.args.dist_optimizer:
             csv_fields += "space,time,alpha,beta"
         message_file = open(self.file_name, "w")
         message_file.write(csv_fields)

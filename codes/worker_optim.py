@@ -29,7 +29,7 @@ class WorkerOptimizer(WorkerBase):
         self.step_counter  += [0]
 
     def local_dist_train(self):
-        if 'ESAM' in self.args.dist_optimizer:
+        if 'LSAM' in self.args.dist_optimizer:
             if self.cur_worker_grad is not None:
                 self.acc_worker_params.add_(self.cur_worker_param)
                 self.acc_worker_grads.add_(self.cur_worker_grad)
@@ -136,7 +136,7 @@ class WorkerDistOptim(WorkerOptimizer):
             self.space_prop = self.time_prop = 0.0
             self.iimatrix = torch.eye(2, device=self.device)
 
-        elif 'ESAM' in self.args.dist_optimizer:
+        elif 'LSAM' in self.args.dist_optimizer:
             self.momentum_point    = self.dist_params_tensor.clone()
             self.newton_point      = self.dist_params_tensor.clone()
             self.newton_point_grad = self.dist_params_tensor.clone()
@@ -212,9 +212,9 @@ class WorkerDistOptim(WorkerOptimizer):
 
     def dist_easgd_train(self):
         # [easgd] step 1: master gather current information from all workers step 2: master broadcast its parameters from last communication period
-        # The tricky part for EASGD is that: the update of master involves workers x_t instrad of x_{t+1}
+        # The tricky part for ESGD is that: the update of master involves workers x_t instrad of x_{t+1}
         self.dist_params_tensor = ravel_model_params(self.model, False, self.device)
-        if self.args.dist_optimizer == 'EASGD+':
+        if self.args.dist_optimizer == 'ESGD+':
             dist_running_grads = self.running_grads + 1e-8
             self.dist_params_tensor.mul_(dist_running_grads)
             dist.all_reduce_multigpu([dist_running_grads], op=torch.distributed.ReduceOp.SUM, async_op=False)
@@ -604,7 +604,7 @@ class WorkerDistOptim(WorkerOptimizer):
         if 'LSGD' in self.args.dist_optimizer:
             self.dist_lsgd_train()
             
-        elif 'EASGD' in self.args.dist_optimizer:
+        elif 'ESGD' in self.args.dist_optimizer:
             self.dist_easgd_train()
 
         elif 'BBV' in self.args.dist_optimizer:
@@ -613,7 +613,7 @@ class WorkerDistOptim(WorkerOptimizer):
         elif 'SAGD' in self.args.dist_optimizer:
             self.dist_sagd_train()
 
-        elif 'ESAM' in self.args.dist_optimizer:
+        elif 'LSAM' in self.args.dist_optimizer:
             self.dist_esam_train()
         
         # if 'CIFAR' in self.args.dataset or 'SVHN' in self.args.dataset:
@@ -649,7 +649,7 @@ class WorkerDistOptim(WorkerOptimizer):
             if 'LSGD' in self.args.dist_optimizer:
                 test_loss, test_error = self.dist_lsgd_test()
 
-            elif 'EASGD' in self.args.dist_optimizer:
+            elif 'ESGD' in self.args.dist_optimizer:
                 test_loss, test_error = self.dist_easgd_test()
 
             elif 'BBV' in self.args.dist_optimizer:
@@ -658,7 +658,7 @@ class WorkerDistOptim(WorkerOptimizer):
             elif 'SAGD' in self.args.dist_optimizer:
                 test_loss, test_error = self.dist_sagd_test()
 
-            elif 'ESAM' in self.args.dist_optimizer:
+            elif 'LSAM' in self.args.dist_optimizer:
                 test_loss, test_error = self.dist_esam_test()
 
             elif  'DataParallel' in self.args.dist_optimizer:
@@ -680,7 +680,7 @@ class WorkerDistOptim(WorkerOptimizer):
             elif 'SAGD' in self.args.dist_optimizer:
                 print('  -- M : (sapce:%.1f%%) (time:%.1f%%) (norm:%.1f)'\
                     %(100.*self.space_prop, 100.*self.time_prop, self.dist_params_tensor.norm().item()) )
-            elif 'ESAM' in self.args.dist_optimizer:
+            elif 'LSAM' in self.args.dist_optimizer:
                 print('  -- M : (sapce:%.1f%%) (time:%.1f%%) (norm:%.1f)'\
                     %(100.*self.space_prop, 100.*self.time_prop, self.dist_params_tensor.norm().item()) )
             for rank in range(self.args.world_size):
